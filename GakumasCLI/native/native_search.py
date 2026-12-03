@@ -256,12 +256,11 @@ class NativeSearch:
         return table, keep
 
     # -- search ----------------------------------------------------------
-    def policy_search(self, session, *, deadline=None, seed=182, variant="gnrpa", transitions=None, levels=None,
+    def policy_search(self, session, *, deadline=None, seed=182, variant="gnrpa", transitions=None, levels=2,
                       iterations=8, prior=None, stabilization=1, repetition_limit=0, persist_policy=True,
                       import_state=True, rules=None, pick_variants=0):
         """``rules``: a scenario.timeline.RuleSet; the core must take rules (``rules_ok``), else RuntimeError -- the
-        caller falls back to the Python search.  ``levels`` None: by the budget (scenario.search_context.auto_levels),
-        the chosen depth is in the stats as ``levels``.
+        caller falls back to the Python search.
         """
         if levels is None:
             from GakumasCLI.scenario.search_context import auto_levels

@@ -13,6 +13,12 @@ from pathlib import Path
 
 _NATIVE = {}
 _ORIG = {}
+_WITHOUT_PRIOR = {"runs": 0}
+
+
+def without_prior_runs():
+    """runs of this process the core refused with the prior (status 2) and played natively without it."""
+    return _WITHOUT_PRIOR["runs"]
 
 
 def _master_dir():
@@ -49,7 +55,7 @@ def _setup_worker(master, master_path):
     _native(master if same else None)
 
 
-def native_policy_search(session, *, deadline=5, seed=182, variant="gnrpa", transitions=None, levels=None,
+def native_policy_search(session, *, deadline=5, seed=182, variant="gnrpa", transitions=None, levels=2,
                          iterations=8, on_incumbent=None, prior=None, cancel=None, initial_route=None,
                          persist_policy=True, repetition_limit=0, stabilization=1, rules=None):
     """``rules``: a timeline's RuleSet -- on a core that takes rules the native search applies them"""
@@ -77,11 +83,17 @@ def native_policy_search(session, *, deadline=5, seed=182, variant="gnrpa", tran
         extra = {"rules": rules} if rules is not None else {}
         if switches.pick_variants > 0:
             extra["pick_variants"] = switches.pick_variants
-        path, stats = _native().policy_search(session, deadline=deadline, seed=seed, variant=variant,
-                                              transitions=transitions, levels=levels, iterations=iterations,
-                                              prior=prior, stabilization=stabilization,
-                                              repetition_limit=repetition_limit, persist_policy=persist_policy,
-                                              **extra)
+        native_kwargs = dict(deadline=deadline, seed=seed, variant=variant, transitions=transitions, levels=levels,
+                             iterations=iterations, stabilization=stabilization, repetition_limit=repetition_limit,
+                             persist_policy=persist_policy, **extra)
+        path, stats = _native().policy_search(session, prior=prior, **native_kwargs)
+        if stats["status"] == 2 and prior is not None:
+            refused = stats
+            path, stats = _native().policy_search(session, prior=None, **native_kwargs)
+            if stats["status"] == 0 and path:
+                _WITHOUT_PRIOR["runs"] += 1
+                stats["without_prior"] = True
+                stats["refused_with_prior_keys"] = refused.get("n_keys")
     except Exception as exc:   # noqa: BLE001
         b, path, stats = py(session, **kwargs)
         stats["native_fallback"] = f"exception: {type(exc).__name__}: {str(exc)[:160]}"

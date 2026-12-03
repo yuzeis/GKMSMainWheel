@@ -11,7 +11,7 @@ GK_FN int has_python_branch(int t) {
 
 // exam.py ANTI_DEBUFF_GATED (DEBUFF_EFFECT_TYPES & _STATUS_GATE_LITERALS)
 GK_FN int in_anti_debuff_gated(int t) {
-    switch (t) { case 18: case 69: case 73: case 78: case 84: case 86: case 105: case 106: case 107: case 113: case 114: case 115: case 123: case 141: case 155: case 191: case 192: case 193: case 199: case 203: case 204: case 205: case 206: return 1; }
+    switch (t) { case 18: case 51: case 69: case 73: case 78: case 84: case 86: case 105: case 106: case 107: case 113: case 114: case 115: case 123: case 141: case 155: case 191: case 192: case 193: case 199: case 203: case 204: case 205: case 206: return 1; }
     return 0;
 }
 

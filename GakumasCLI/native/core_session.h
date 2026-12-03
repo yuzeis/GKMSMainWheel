@@ -19,18 +19,11 @@ GK_FN int64_t add_fix_sum(const TupleList *L) {
 }
 GK_FN int64_t E_v2(const Eff *e) { return e->has_v2 ? e->v2 : 0; }
 
+// a 1 + layers multiple (集中 / 好印象 強化) is summed in float32 (the client's GetLessonBuffMultiple) -- two +20 % layers
+// ending at turns 6 and 9 make 1.4000000953674316, not f32(1 + 0.4) = 1.399999976158142.
 GK_FN void tl_sum_total(const TupleList *L, double *out) {
     double t = f32(1.0);
-    for (int i = 0; i < L->n; i++) {
-        double e = num_as_double(&L->v[i][1]);
-        int seen = 0;
-        for (int j = 0; j < i && !seen; j++) seen = num_as_double(&L->v[j][1]) == e;
-        if (seen) continue;
-        double g = f32(num_as_double(&L->v[i][0]));
-        for (int j = i + 1; j < L->n; j++)
-            if (num_as_double(&L->v[j][1]) == e) g = f32(g + num_as_double(&L->v[j][0]));
-        t = f32(t + g);
-    }
+    for (int i = 0; i < L->n; i++) t = f32(t + f32(num_as_double(&L->v[i][0])));
     *out = t;
 }
 
@@ -53,7 +46,7 @@ GK_FN void remove_timed_layer(TupleList *L, int at) {
 
 GK_FN int fold_layer(Core *c, TupleList *L, int is_float, double fv, int64_t iv, int64_t duration, int f32sum) {
     ExamStateP *S = ST(c);
-    for (int i = 0; i < L->n; i++) {
+    for (int i = L->n - 1; i >= 0; i--) {
         if (L->len[i] < 2) { UNSUP(c, 0); return 0; }
         const Num *ex = &L->v[i][1];
         int ex_inf = (ex->tag == 1 && isinf(ex->f)) || ex->tag == 2;
@@ -534,7 +527,6 @@ GK_OUTLINE void apply_effect_body(Core *c, const Eff *e, int64_t permil) {
                 expiry = o[1].i;
                 marker_none = pt_none; marker = player_turn;
                 if (L->len[i] > 3) { if (o[3].tag == 2) has_status = 0; else { has_status = 1; status = o[3].i; } }
-                break;
             }
         }
         if (!has_status) {
@@ -612,7 +604,12 @@ GK_OUTLINE void apply_effect_body(Core *c, const Eff *e, int64_t permil) {
         int ind = c->indirect_depth != 0;
         int serial = ++c->forecast_serial;
         c->timer_serial[k][q->nids[k]] = serial;
-        if (e->chain2 >= 0) c->timer_serial[k][q->nids[k] + 1] = serial;
+        int8_t has_card = forecast_trigger_card(c);
+        c->timer_has_card[k][q->nids[k]] = has_card;
+        if (e->chain2 >= 0) {
+            c->timer_serial[k][q->nids[k] + 1] = serial;
+            c->timer_has_card[k][q->nids[k] + 1] = has_card;
+        }
         q->ids[k][q->nids[k]++] = ind ? ~e->chain : e->chain;
         if (e->chain2 >= 0) q->ids[k][q->nids[k]++] = ind ? ~e->chain2 : e->chain2;
         return;
@@ -833,7 +830,10 @@ GK_OUTLINE void apply_effect_body(Core *c, const Eff *e, int64_t permil) {
         if (!e->has_turn) UNSUP_RET(c, t, );
         int64_t u = S->parameter_buff_multiple_until_turn;
         if (u != NONE && u >= S->turn) S->parameter_buff_multiple_until_turn = u + e->turn;
-        else S->parameter_buff_multiple_until_turn = S->turn + e->turn - S->_in_turn_start;
+        else {
+            S->parameter_buff_multiple_until_turn = S->turn + e->turn - S->_in_turn_start;
+            S->parameter_buff_multiple_fresh_turn = S->_in_turn_start ? NONE : S->turn;
+        }
         S->parameter_buff_multiple_per_turn = 1;
         return;
     }
@@ -863,9 +863,7 @@ GK_OUTLINE void apply_effect_body(Core *c, const Eff *e, int64_t permil) {
         if (S->idol_status_type != GK_STANCE_FULL_POWER) { S->idol_status_type = GK_STANCE_NONE; S->idol_status_step_count = 0; }
         return;
     case 51: case 207:
-        if (t == 207 || !c->M->es_fp_reduce_cancel_disable) {
-            if (anti_debuff_gate(c, 51) || c->unsup || S->full_power_point <= 0) return;
-        }
+        if (t == 207 && (anti_debuff_gate(c, 51) || c->unsup || S->full_power_point <= 0)) return;
         reduce_full_power_point(c, value);
         return;
     case 153: S->lesson_buff = imax(0, S->lesson_buff - value); return;
@@ -1268,7 +1266,8 @@ GK_FN void card_play_select(Core *c, const CardView *pc, int16_t *sel2, int *n2,
     if (c->phase_candidates[25]) for (int i = 0; i < S->n_tes; i++) {
         const TriggerRow *t = trig_row(c, S->tes[i].trigger);
         if (!t) UNSUP_RET(c, S->tes[i].trigger, );
-        if (trig_has_phase(c, t, 25) && card_matches_trigger_search(c, t, pc)) S->tes[i].phase_count += 1;
+        if (trig_has_phase(c, t, 25) && card_matches_trigger_search(c, t, pc)
+            && !(t->n_fst && field_status_ok(c, t, 0) == 0)) S->tes[i].phase_count += 1;
         if (c->unsup) return;
     }
     *n25 = select_triggers(c, 25, pc, S->turn_play_count + 1, sel25);
@@ -1404,6 +1403,8 @@ GK_FN void force_play(Core *c, int slot, int turn_start);
 GK_FN void drain_move_effects(Core *c) {
     GkmsState *g = &c->g;
     if (g->d_n_pending_move <= 0) return;
+    int outer_draining = c->move_draining;
+    c->move_draining = 1;
     ST(c)->playing_card = -1;
     c->playing_resolved = 0;
     c->playing_resolved_valid = 0;
@@ -1426,6 +1427,19 @@ GK_FN void drain_move_effects(Core *c) {
             if (c->unsup) return;
         }
     }
+    c->move_draining = outer_draining;
+}
+
+GK_FN void drain_move_effects_now(Core *c) {
+    ExamStateP *S = ST(c);
+    int32_t playing = S->playing_card, resolved_valid = c->playing_resolved_valid;
+    Resolved *resolved = c->playing_resolved;
+    int32_t indirect = c->indirect_depth, own = c->card_own_depth, tes = c->running_tes, origin = c->install_origin;
+    c->indirect_depth = 0; c->card_own_depth = 0; c->running_tes = -1; c->install_origin = -1;
+    drain_move_effects(c);
+    if (c->unsup) return;
+    c->indirect_depth = indirect; c->card_own_depth = own; c->running_tes = tes; c->install_origin = origin;
+    S->playing_card = playing; c->playing_resolved = resolved; c->playing_resolved_valid = resolved_valid;
 }
 
 // exam_session.py ExamSession ``turn_start`` -- start_turn's drain, whose plays are still in the turn-start flow
@@ -1549,6 +1563,7 @@ GK_FN void state_end_turn(Core *c, int explicit_, int64_t permil, int drain) {
     const int before = S->n_tes;
     for (int i = 0; i < S->n_tes; i++) if (S->tes[i].remaining_turns != 0) {
         c->tes_serial[kept] = c->tes_serial[i];
+        c->tes_has_card[kept] = c->tes_has_card[i];
         S->tes[kept++] = S->tes[i];
     }
     S->n_tes = kept;
@@ -1641,6 +1656,7 @@ GK_FN void state_start_turn_pre(Core *c, int64_t turn, int64_t cpt, int64_t perm
     S->_wire_snapshot_turn = 0;
     S->_in_turn_start = 1;
     S->turn = turn;
+    S->parameter_buff_multiple_fresh_turn = NONE;
     if (S->meta_stage == 1 && turn > S->meta_before_turns) S->meta_stage = 2;
     clear_panic_stamina_fix(c);
     if (c->unsup) return;
@@ -1835,6 +1851,7 @@ GK_FN void session_start_turn(Core *c) {
     ExamStateP *S = ST(c);
     c->effect_draws = 0;
     c->g.s_turn += 1;
+    c->g.d_move_fired = 0;
     int64_t turn = c->g.s_turn;
     const OpenDesc *op = c->open;
     int full_power_turn = turn > 1 && S->full_power_point >= 10 && S->stance_lock_turns == 0;
@@ -1878,6 +1895,7 @@ GK_FN void session_start_turn(Core *c) {
     if (c->unsup) return;
     int16_t out[64];
     int drawn;
+    c->move_defer = 1;
     if (first_turn && op->initial_mode != 0 && op->n_initial > 0) {
         int16_t init[16]; int ni = 0;
         if (op->initial_mode == 1) {
@@ -1916,6 +1934,7 @@ GK_FN void session_start_turn(Core *c) {
         c->g.zone_n[Z_HOLD] = 0;
         add_hand_difference(c, out, n); if (c->unsup) return;
     }
+    c->move_defer = 0;
     if (turn >= 2 && panic_active(c) && drawn >= 1) apply_panic_command(c);
     if (c->unsup) return;
     for (int i = 0; i < zlen(c, Z_HAND); i++) refresh_card(c, zget(c, Z_HAND, i));
@@ -1945,9 +1964,12 @@ GK_FN void session_start_turn(Core *c) {
         if (k >= 0) {
             int32_t ids[GKMS_MAX_TIMER_IDS]; int n = q->nids[k];
             for (int j = 0; j < n; j++) ids[j] = q->ids[k][j];
+            int8_t cards[GKMS_MAX_TIMER_IDS];
+            memcpy(cards, c->timer_has_card[k], n * sizeof(cards[0]));
             for (int i = k; i + 1 < q->n; i++) {
                 q->turn[i] = q->turn[i + 1]; q->nids[i] = q->nids[i + 1];
                 memcpy(c->timer_serial[i], c->timer_serial[i + 1], sizeof c->timer_serial[i]);
+                memcpy(c->timer_has_card[i], c->timer_has_card[i + 1], sizeof c->timer_has_card[i]);
                 for (int j = 0; j < GKMS_MAX_TIMER_IDS; j++) q->ids[i][j] = q->ids[i + 1][j];
             }
             q->n--;
@@ -1959,7 +1981,10 @@ GK_FN void session_start_turn(Core *c) {
                 const Eff *e = eff_ptr(c, id); if (!e) UNSUP_RET(c, id, );
                 int gate = 0;
                 if (ind) { c->indirect_depth += 1; gate = gate_open(c, 0); }
+                int8_t outer_card = c->firing_timer_has_card;
+                c->firing_timer_has_card = cards[j];
                 apply_effect(c, e, pm);
+                c->firing_timer_has_card = outer_card;
                 if (ind) { gate_close(c, gate); c->indirect_depth -= 1; }
                 if (c->unsup) return;
             }
@@ -2368,6 +2393,9 @@ GK_FN void core_import(Core *c, const GkmsState *g, const MasterDesc *M, const R
     c->forecast_serial = 0;
     memset(c->tes_serial, 0, sizeof c->tes_serial);
     memset(c->timer_serial, 0, sizeof c->timer_serial);
+    memset(c->tes_has_card, -1, sizeof c->tes_has_card);
+    memset(c->timer_has_card, -1, sizeof c->timer_has_card);
+    c->firing_timer_has_card = 0;
     c->M = M; c->R = R;
     c->phase_masks = GK_PHASE_MASKS(M);
     memset(c->grow_reg_at, 0xFF, sizeof(c->grow_reg_at));
@@ -2376,6 +2404,7 @@ GK_FN void core_import(Core *c, const GkmsState *g, const MasterDesc *M, const R
     c->install_origin = -1; c->target_card = -1; c->indirect_depth = 0; c->permil_depth = 0; c->card_own_depth = 0; c->running_tes = -1;
     c->trigger_commands_enabled = 1; c->live_hand_valid = 0; c->playing_resolved = 0;
     c->support_rolls_off = 0;
+    c->move_defer = 0; c->move_draining = 0;
     c->play_start.valid = 0; c->consume.valid = 0; c->consume_valid = 0;
     c->play_card.valid = 0; c->pending_card.valid = 0;
     c->unsup = 0; c->unsup_info = 0;

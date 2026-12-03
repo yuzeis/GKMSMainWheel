@@ -32,6 +32,12 @@ int main(int argc, char **argv) {
         M = parse_list(argv[8], turns, 32);
         if (M > P) { fprintf(stderr, "more turns than pool entries\n"); return 2; }
     }
+    int skip[64] = {0}, placed = 0;
+    if (argc > 9 && strcmp(argv[9], "-") != 0) {
+        if (parse_list(argv[9], skip, 64) != n) { fprintf(stderr, "skip needs one entry per pre slot\n"); return 2; }
+        for (int i = 0; i < n; i++) placed += skip[i] != 0;
+        if (L > n - placed) { fprintf(stderr, "more observed than unplaced cards\n"); return 2; }
+    }
 
     static uint32_t T[4][256];
     for (int b = 0; b < 4; b++)
@@ -62,10 +68,11 @@ int main(int argc, char **argv) {
         uint8_t idx[64];
         for (int size = n; size >= 2; size--) { idx[size] = (uint8_t)(((uint64_t)s * (uint32_t)size) >> 32); s = xs(s); }
         int matched = 0;
-        for (int p = 0; p < L; p++) {
+        for (int p = 0; p < n && matched < L; p++) {
             int q = p;
             for (int size = 2; size <= n; size++) { int j = idx[size]; if (q == size - 1) q = j; else if (q == j) q = size - 1; }
-            if (pre[q] != obs[p]) break;
+            if (skip[q]) continue;
+            if (pre[q] != obs[matched]) break;
             matched++;
         }
         if (matched >= min_L) {

@@ -22,6 +22,7 @@ import GakumasCLI.produce.produce_effects as pe     # noqa: E402
 from GakumasCLI.produce.hif_decisions import apply, rating_change, BASIC, DRINK_CAP   # noqa: E402
 # the N.I.A produces open decisions too (nia_advice values them); nothing else here changes for them
 NIA_IDS = ("produce-004", "produce-005")
+HAJIME_IDS = ("produce-001", "produce-002", "produce-003", "produce-006")
 
 SELECTION, MAIN = "produce-007", "produce-008"
 MAIN_STAGES = (("AuditionMid1", 7, "mid1"), ("AuditionFinal", 9, "final"))
@@ -300,7 +301,7 @@ class Tracker:
         cur.apply(dec.get("common_response"), carried=m == "Start")
         if m == "StepAuditionStart" and cur.full:
             cur.audition_snaps[cur.progress.get("step_type")] = snapshot(cur)
-        if m == "End":
+        if m in ("End", "Retire"):
             cur.ended = True
         step = cur.progress.get("step_number")
         if m in VISIT_LIVE:
@@ -322,7 +323,7 @@ class Tracker:
             return None
         prog = p.progress
         pid = prog.get("produce_id")
-        if pid not in (SELECTION, MAIN) + NIA_IDS:
+        if pid not in (SELECTION, MAIN) + NIA_IDS + HAJIME_IDS:
             return None
         step = int(prog.get("step_number") or 0)
         stype = prog.get("step_type")

@@ -8,7 +8,7 @@ import math
 import re
 
 NONE_I64 = -(2 ** 63)
-LAYOUT_VERSION = 20
+LAYOUT_VERSION = 22
 
 MAX_CARDS = 64
 MAX_ZONE = 64
@@ -299,6 +299,7 @@ def _state_fields():
         ("n_tes", C.c_int32), ("tes", TES * MAX_TES),
         ("n_turn_start_hand_numbers", C.c_int32), ("turn_start_hand_numbers", CardNo * MAX_SMALL),
         ("fusion_delta", C.c_int64 * 4), ("meta_stage", C.c_int64), ("meta_before_turns", C.c_int64),
+        ("parameter_buff_multiple_fresh_turn", C.c_int64),
     ]
     return f
 
@@ -325,6 +326,7 @@ class GkmsState(C.Structure):
         ("d_has_pending_move", C.c_uint8), ("d_n_pending_move", C.c_int32),
         ("d_pending_move_slot", C.c_int16 * MAX_PENDING_MOVE),
         ("d_pending_move_n", C.c_int32 * MAX_PENDING_MOVE), ("d_pending_move_eff", (C.c_int32 * 4) * MAX_PENDING_MOVE),
+        ("d_move_fired", C.c_uint64),
         ("p_stamina", C.c_int64), ("p_max_stamina", C.c_int64),
         ("n_cards", C.c_int32), ("cards", Card * MAX_CARDS),
         ("zone_n", C.c_int32 * 7), ("zone", (C.c_int16 * MAX_ZONE) * 7),
@@ -335,7 +337,8 @@ class GkmsState(C.Structure):
 MAGIC = 0x534D4B47
 DECK_KEYS = ("initialized", "current_turn", "current_parameter_type", "turn_parameter_types",
              "turn_used_support_ids", "get_card_upgrade_count", "generated_card_count", "is_hand_hold",
-             "hold_limit", "hand_limit", "turn_start_distribute", "dynamic_grow_by_number", "pending_move_effects")
+             "hold_limit", "hand_limit", "turn_start_distribute", "dynamic_grow_by_number", "pending_move_effects",
+             "move_effect_fired")
 
 
 # ---------------------------------------------------------------------------
@@ -740,6 +743,9 @@ def pack(decoded, ctx: Ctx) -> GkmsState:
         for k, eid in enumerate(rec["effect_ids"]):
             g.d_pending_move_eff[i][k] = ctx.sid(eid)
         g.d_n_pending_move += 1
+    g.d_move_fired = 0
+    for item in dk.get("move_effect_fired") or ():
+        g.d_move_fired |= 1 << card_ref(item, "move effect fired card")
 
     st = _rec(top["state"], "state")
     s = g.st
@@ -947,6 +953,8 @@ def pack(decoded, ctx: Ctx) -> GkmsState:
     s.n_turn_start_hand_numbers = len(th)
     for i, x in enumerate(th):
         _cardno_pack(x, s.turn_start_hand_numbers[i], ctx, "turn_start_hand_numbers")
+    known.add("parameter_buff_multiple_fresh_turn")
+    s.parameter_buff_multiple_fresh_turn = _opt(st.get("parameter_buff_multiple_fresh_turn"))
     known |= {"_timed_gain_layers", "active_enchants", "debuff_since", "effect_play_count_buffs",
               "effect_timer_queue", "end_turn_timer_queue", "play_card_cost_changes", "playing_card", "select_index_queue",
               "trigger_effect_limits", "trigger_effect_spent_totals", "trigger_effect_states",
@@ -1082,6 +1090,8 @@ def unpack(g: GkmsState, ctx: Ctx):
         deck[1].append(("dynamic_grow_by_number", (kind, entries)))
     if g.d_has_pending_move:
         deck[1].append(("pending_move_effects", pending_move))
+    if g.d_move_fired:
+        deck[1].append(("move_effect_fired", [ref(i) for i in range(MAX_CARDS) if g.d_move_fired >> i & 1]))
     produce = ("$rec", [("stamina", int(g.p_stamina)), ("max_stamina", int(g.p_max_stamina)), ("trace", [])])
     s = g.st
     st = {}
@@ -1183,6 +1193,8 @@ def unpack(g: GkmsState, ctx: Ctx):
     st["trigger_effect_states"] = tes
     st["turn_start_hand_numbers"] = [_cardno_unpack(s.turn_start_hand_numbers[i])
                                      for i in range(s.n_turn_start_hand_numbers)]
+    if s.parameter_buff_multiple_fresh_turn != NONE_I64:
+        st["parameter_buff_multiple_fresh_turn"] = int(s.parameter_buff_multiple_fresh_turn)
     return ("$rec", [("format", "gkms.native_state.v2"), ("session", session), ("rng", int(g.rng)),
                      ("zones", zones), ("deck", deck), ("produce", produce), ("state", ("$rec", list(st.items())))])
 
@@ -1191,7 +1203,7 @@ def unpack(g: GkmsState, ctx: Ctx):
 # C header
 # ---------------------------------------------------------------------------
 _CT = {C.c_int64: "int64_t", C.c_int32: "int32_t", C.c_int16: "int16_t", C.c_int8: "int8_t",
-       C.c_uint8: "uint8_t", C.c_uint32: "uint32_t", C.c_double: "double"}
+       C.c_uint8: "uint8_t", C.c_uint32: "uint32_t", C.c_uint64: "uint64_t", C.c_double: "double"}
 
 
 def _ctype_decl(t, name):

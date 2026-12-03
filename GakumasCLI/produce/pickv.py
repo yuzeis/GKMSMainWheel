@@ -5,6 +5,7 @@
     python -B GakumasCLI/gkms.py produce.pickv build OUTDIR --ranking DIR [--templates DIR ...] [--idol ID ...]
     python -B GakumasCLI/gkms.py produce.pickv validate OUTDIR --ranking DIR [--k1a K1A.json]
     python -B GakumasCLI/gkms.py produce.pickv show IDOL [--dir OUTDIR]
+    python -B GakumasCLI/gkms.py produce.pickv restamp OUTDIR --old-cards OLD/ProduceCard.jsonl
 """
 from __future__ import annotations
 
@@ -354,6 +355,34 @@ def write_packs(packs, out_dir):
                                         encoding="utf-8")
     return meta
 
+
+def restamp(out_dir, old_cards, master_dir=None):
+    """a master update that only appends ProduceCard rows (tools/master_mirror ``apply``) leaves every built pack's V,
+    route_ref, st and swap as they were -- the cards a pack names keep their rows, the new cards are in no record of
+    its snapshot -- but moves the digest, so every device would call the packs stale (「选卡包已过期」) until a rebuild.
+    """
+    out_dir = Path(out_dir)
+    old = Path(old_cards).read_bytes()
+    new = (_master_dir(master_dir) / "ProduceCard.jsonl").read_bytes()
+    was, now = hashlib.sha256(old).hexdigest()[:12], master_digest(master_dir)
+    index = json.loads((out_dir / "index.json").read_text(encoding="utf-8"))
+    if index.get("master") != was:
+        raise SystemExit(f"the packs are on master {index.get('master')}, not {was} (OLD_CARDS)")
+    if not new.startswith(old):
+        raise SystemExit("ProduceCard.jsonl changed beyond appended rows: rebuild the packs (build)")
+    n = 0
+    for path in sorted(out_dir.glob("i_card-*.json")):
+        pack = json.loads(path.read_text(encoding="utf-8"))
+        if pack.get("master") != was:
+            raise SystemExit(f"{path.name}: master {pack.get('master')}, not {was}")
+        pack["master"] = now
+        path.write_text(json.dumps(pack, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n",
+                        encoding="utf-8")
+        n += 1
+    index["master"] = now
+    (out_dir / "index.json").write_text(json.dumps(index, ensure_ascii=False, indent=1, sort_keys=True) + "\n",
+                                        encoding="utf-8")
+    return was, now, n
 
 # -- loading on a device -------------------------------------------------------------------------------------------
 def _hub():
@@ -1176,11 +1205,19 @@ def main(argv=None):
     v.add_argument("--k1a")
     v.add_argument("--ledger", action="append", help="produce ledgers for the held copies at each truth decision")
     v.add_argument("--json")
+    r = sub.add_parser("restamp", help="the new master digest on built packs after an append-only master update")
+    r.add_argument("out")
+    r.add_argument("--old-cards", required=True, help="the ProduceCard.jsonl the packs were built on")
+    r.add_argument("--tables")
     s = sub.add_parser("show")
     s.add_argument("idol")
     s.add_argument("--dir")
     s.add_argument("--top", type=int, default=25)
     args = ap.parse_args(argv)
+    if args.cmd == "restamp":
+        was, now, n = restamp(args.out, args.old_cards, args.tables)
+        print(f"RESTAMPED {n} packs master {was} -> {now}")
+        return
     {"build": _cmd_build, "swap": _cmd_swap, "validate": _cmd_validate, "show": _cmd_show}[args.cmd](args)
 
 

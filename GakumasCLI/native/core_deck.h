@@ -53,17 +53,22 @@ GK_FN void consume_support_rolls(Core *c, int slot) {
     }
 }
 
+GK_FN void drain_move_effects_now(Core *c);
 GK_FN void queue_move_effects(Core *c, int slot) {
     const Card *cd = &c->g.cards[slot];
     const CardRow *row = card_row(c, cd->produce_card_id, cd->current_upgrade_count);
     if (!row) row = card_row(c, cd->produce_card_id, 0);
     if (!row || row->move_trigger != 5 || row->n_mv <= 0) return;
     GkmsState *g = &c->g;
+    uint64_t bit = (uint64_t)1 << (slot & 63);
+    if (g->d_move_fired & bit) return;
     if (g->d_n_pending_move >= GKMS_MAX_PENDING_MOVE || row->n_mv > 4) { UNSUP(c, slot); return; }
+    g->d_move_fired |= bit;
     int i = g->d_n_pending_move++;
     g->d_pending_move_slot[i] = (int16_t)slot;
     g->d_pending_move_n[i] = row->n_mv;
     for (int k = 0; k < row->n_mv; k++) g->d_pending_move_eff[i][k] = P32(c, row->mv_off)[k];
+    if (!c->move_defer && !c->move_draining) drain_move_effects_now(c);
 }
 
 // deck.py add_hand_difference (cards appended to the hand in order)

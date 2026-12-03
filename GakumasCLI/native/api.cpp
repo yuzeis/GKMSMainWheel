@@ -34,7 +34,7 @@ static const uint64_t *gk_phase_masks(const MasterDesc *M) {
 
 extern "C" {
 // gk_exam_rules_version: the version of the exam rules this core implements.
-GK_API int gk_exam_rules_version(void) { return 69; }
+GK_API int gk_exam_rules_version(void) { return 77; }
 GK_API int gk_state_size(void) { return (int)sizeof(GkmsState); }
 // the native session binding (native/native_session.py); gk_api_version rises with every change to these calls.
 GK_API int gk_api_version(void) { return 6; }
@@ -206,6 +206,16 @@ GK_API int gk_forecast_statuses(const void *core, ForecastStatus *out, int capac
     });
     return n;
 }
+// optional source data, in exactly the order of the existing four-int status export.
+GK_API int gk_forecast_statuses_with_cards(const void *core, ForecastStatus *out, int capacity, int8_t *cards) {
+    const Core *c = (const Core *)core;
+    int n = gk_forecast_statuses(core, out, capacity);
+    for (int i = 0; i < n; i++) {
+        const ForecastStatus &row = out[i];
+        cards[i] = row.slot >= 0 ? c->tes_has_card[row.slot] : c->timer_has_card[~row.slot][row.first];
+    }
+    return n;
+}
 GK_API int gk_apply_effect(void *core, int32_t effect, int64_t permil) {
     Core *c = (Core *)core;
     const Eff *e = eff_ptr(c, effect);
@@ -319,6 +329,7 @@ static double host_now(void) {
     return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
 extern "C" {
+GK_API double gk_host_now(void) { return host_now(); }
 GK_API int gk_search_result_size(void) { return (int)sizeof(SearchResult); }
 GK_API int gk_search_params_size(void) { return (int)sizeof(SearchParams); }
 GK_API int gk_prior_table_size(void) { return (int)sizeof(PriorTable); }

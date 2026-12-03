@@ -440,6 +440,7 @@ GK_FN void install_trigger(Core *c, int32_t enchant_id, int64_t limit_count, int
     if (!en) UNSUP_RET(c, enchant_id, );
     if (S->n_tes >= GKMS_MAX_TES) UNSUP_RET(c, 0, );
     c->tes_serial[S->n_tes] = ++c->forecast_serial;
+    c->tes_has_card[S->n_tes] = forecast_trigger_card(c);
     TES *ts = &S->tes[S->n_tes++];
     memset(ts, 0, sizeof(*ts));
     ts->status_change_fired_turn = NONE;
@@ -600,9 +601,13 @@ GK_FN void consume_pbm_turns(Core *c, int64_t n) {
     ExamStateP *S = ST(c);
     int64_t until = S->parameter_buff_multiple_until_turn;
     if (until != NONE) {
-        int64_t rem = imax(0, until - S->turn + 1 - n);
-        if (rem > 0) S->parameter_buff_multiple_until_turn = S->turn + rem - 1;
-        else { S->parameter_buff_multiple_until_turn = NONE; S->parameter_buff_multiple_per_turn = 0; }
+        int fresh = S->parameter_buff_multiple_fresh_turn == S->turn;
+        int64_t rem = imax(0, until - S->turn + (fresh ? 0 : 1) - n);
+        if (rem > 0) S->parameter_buff_multiple_until_turn = S->turn + rem - (fresh ? 0 : 1);
+        else {
+            S->parameter_buff_multiple_until_turn = NONE; S->parameter_buff_multiple_per_turn = 0;
+            S->parameter_buff_multiple_fresh_turn = NONE;
+        }
     }
 }
 
@@ -666,8 +671,8 @@ GK_FN void grant_timed_gain(Core *c, int k, int is_float, double fv, int64_t iv,
     int found = -1;
     for (int j = 0; j < T->nl[slot]; j++) {
         int64_t e = T->expire[slot][j];
-        if (expire == NONE) { if (e == NONE) { found = j; break; } }
-        else if (e != NONE && layer_left(c, e, T->fresh[slot][j]) == duration) { found = j; break; }
+        if (expire == NONE) { if (e == NONE) found = j; }
+        else if (e != NONE && layer_left(c, e, T->fresh[slot][j]) == duration) found = j;
     }
     if (found >= 0) {
         Num *v = &T->value[slot][found];
@@ -1033,7 +1038,7 @@ GK_FN void over_preservation(Core *c) {
     if (S->stance_lock_turns > 0) return;
     if (S->idol_status_type != GK_STANCE_FULL_POWER && S->idol_status_type != GK_STANCE_LEISURELY) {
         if (S->idol_status_type != GK_STANCE_PRESERVATION) S->preservation_change_count += 1;
-        S->idol_status_type = GK_STANCE_LEISURELY; S->idol_status_step_count = 1; S->stance_change_count += 1;
+        S->idol_status_type = GK_STANCE_LEISURELY; S->idol_status_step_count = 1;
         if (!c->indirect_depth) S->direct_stance_change_count += 1;
     }
 }

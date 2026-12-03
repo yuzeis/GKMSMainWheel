@@ -1,43 +1,12 @@
 # Copyright (C) 2026 花吹雪また一年P and contributors
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""An observed exam position written into a native session (``gkms.exam.observe_import.v1``).
-
-A client that only sees the screen (no save, no seed) follows the exam on a twin session opened from the same
-loadout, steps it with the actions it executed, and overwrites what it observes with ``import_observation``; the
-parts it cannot see (the deck order) it samples into several worlds and searches each.  What it does not observe it
-leaves out: every key below is optional and an absent key leaves the session's value alone.
-
-    {"schema": "gkms.exam.observe_import.v1",
-     "turn": 3,                                   # the session's turn (turn-start effects are not replayed)
-     "score": 1234, "stamina": 20, "block": 5,    # block = 元気
-     "playable": 1, "turn_play_count": 0,         # actions left this turn, cards played this turn
-     "hand": [{"produce_card_id": "p_card-...", "upgrade": 1}, ...],   # in screen order
-     "hold": [...], "grave": [...], "lost": [...],                    # 保留 / 捨て札 / 除外
-     "deck": [...],                               # 山札, the next draw first
-     "statuses": {"parameter_buff": 3,            # 好調 turns
-                  "parameter_buff_multiple": 2,   # 絶好調 turns
-                  "lesson_buff": 5,               # 集中
-                  "review": 8,                    # 好印象
-                  "aggressive": 4,                # やる気
-                  "full_power_point": 2,          # 全力値
-                  "stance": "Concentration",      # 指針: None / Concentration / Preservation / FullPower / Leisurely / OverPreservation
-                  "stance_step": 1},
-     "drinks": ["pdrink_..."],
-     "turn_parameter_types": [2, 3, 3, 1, ...]}    # 審査日程: 1 Vo / 2 Da / 3 Vi for turns 1..N (replaces the opening's draw)
-
-Cards: each listed zone is rewritten in the listed order.  A listed card takes a card the session already has with the
-same id and displayed upgrade (current_upgrade_count) -- first one in the same zone, else one from a zone that is not
-listed, else any not taken yet -- so a card keeps its own state (play counts, enchants); a card the session does not
-have is made by the core (gk_new_card, base upgrade = the displayed one).  A card of a listed zone that no listed card
-took moves to the deck when the deck is not listed, else to the grave when that is not listed, else it leaves the
-exam.  A zone not listed keeps its cards in their order, less the ones taken.
-"""
+"""An observed exam position written into a native session (``gkms.exam.observe_import.v1``)."""
 from __future__ import annotations
 
 from GakumasCLI.native import layout as L
 
 SCHEMA = "gkms.exam.observe_import.v1"
-ZONES = ("hand", "hold", "grave", "lost", "deck")  # the order listed cards take
+ZONES = ("hand", "hold", "grave", "lost", "deck")
 SCALARS = {"score": "score", "stamina": "stamina", "block": "block", "playable": "playable",
            "turn_play_count": "turn_play_count"}
 STATUSES = {"lesson_buff": "lesson_buff", "review": "review", "aggressive": "aggressive",
@@ -89,7 +58,7 @@ def _piles(view, obs):
     new = {}
     for z in listed:
         want = [_key(c) for c in obs[z]]
-        out = [take(k, [z]) for k in want]  # the same zone first, for every card of the zone
+        out = [take(k, [z]) for k in want]
         new[z] = out
     for z in listed:
         for i, k in enumerate(_key(c) for c in obs[z]):
@@ -140,6 +109,7 @@ def _scalars(view, obs):
     if sts.get("parameter_buff_multiple") is not None:
         n = max(0, int(sts["parameter_buff_multiple"]))
         st.parameter_buff_multiple_until_turn = turn + n - 1 if n else L.NONE_I64
+        st.parameter_buff_multiple_fresh_turn = L.NONE_I64
         if not n:
             st.parameter_buff_multiple_per_turn = 0
     if "stance" in sts:

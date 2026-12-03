@@ -1,10 +1,11 @@
 # Copyright (C) 2026 花吹雪また一年P
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""hif_seed_solve.py -- recover the H.I.F exam seed from what a player can see.
+"""hif_seed_solve.py -- recover the H.I.F (and, idol road) exam seed from what a player can see.
 
     usage:
       python -B tools/hif_seed_solve.py solve <loadout.json> <observed.json> [--lo N --hi N] [--turns 3,2,1,...]
       python -B tools/hif_seed_solve.py validate <plain dir>... [--window 22] [--draws 9] [--full SEED]
+      python -B tools/hif_seed_solve.py validate-tower <hif/loadout_Tower*_<seed>.json>... [--window 22] [--draws 6]
 """
 import argparse
 import json
@@ -44,13 +45,28 @@ def capture_opening(loadout, seed):
     """Build the session with ``seed`` and capture: the pre-shuffle deck, the
     raw post-shuffle order, and how many RNG calls came before the shuffle.
     """
+    got = opening(loadout, seed)
+    return got['pre'], [got['pre'][i] for i in got['order']], got['k'], got['session']
+
+
+def placed(card):
+    """a loading deck card that starts in the hand -- the card's 「レッスン開始時手札に入る」 (isInitial) or a customize's initial_add
+    (p_card_custom-070-g_effect-initial_add), both on the resolved card."""
+    return bool(card.get('is_initial') or (card.get('resolved_card') or {}).get('isInitial'))
+
+
+def opening(loadout, seed):
+    """{pre, order, k, mask, session}: the pre-shuffle deck, the shuffle as the pre slots in post order, the RNG calls
+    before it, the placed slots (``placed``) and the core's opening.
+    """
     from GakumasCLI.scenario.exam_session import deferred_open
     from GakumasCLI.native.native_session import gk_shuffle, open_loading
     doc = dict(loadout, seed=int(seed))
     with deferred_open():
-        loading, _meta = build_hif_loadout_session(master(), doc)
+        loading, _meta = _build_loading(doc)
     dk = loading.deck
     pre = [ident(c) for c in dk.deck]
+    mask = [placed(c) for c in dk.deck]
     if dk.audition_parameter_values is not None:
         k = max(0, int(dk.audition_limit_turn) - 3) + int(dk.audition_npc_rng_advances or 0)
     else:
@@ -58,8 +74,23 @@ def capture_opening(loadout, seed):
     rng = ExamRandom(int(dk.rng.state))
     for _ in range(k):
         rng.next_u32()
-    post, _state = gk_shuffle(pre, rng.state)
-    return pre, post, k, open_loading(loading, doc)
+    order, _state = gk_shuffle(list(range(len(pre))), rng.state)
+    return {'pre': pre, 'order': order, 'k': k, 'mask': mask, 'session': open_loading(loading, doc)}
+
+
+def drawn(got):
+    """The deck's own cards in the order the player draws them: ``opening``'s shuffle without the placed slots."""
+    return [got['pre'][i] for i in got['order'] if not got['mask'][i]]
+
+
+def _build_loading(doc):
+    """(loading, meta) of a loadout document -- an idol road battle (``produce_id`` tower, scenario.tower's Tower/Start
+    loadout) through scenario.tower.build_session, every other through build_hif_loadout_session.
+    """
+    from GakumasCLI.scenario import tower as TW
+    if TW.is_tower(doc.get('produce_id')):
+        return TW.build_session(master(), doc)
+    return build_hif_loadout_session(master(), doc)
 
 
 def prepare(loadout):
@@ -120,7 +151,7 @@ def turns_from_seed(pool, mutable, seed):
     return out
 
 
-def run_kernel(k, pre, observed, lo=0, hi=1 << 32, min_len=None, pool=None, turns=None, threads=None):
+def run_kernel(k, pre, observed, lo=0, hi=1 << 32, min_len=None, pool=None, turns=None, threads=None, skip=None):
     ids = {v: i for i, v in enumerate(sorted(set(pre)))}
     missing = [o for o in observed if o not in ids]
     if missing:
@@ -129,6 +160,10 @@ def run_kernel(k, pre, observed, lo=0, hi=1 << 32, min_len=None, pool=None, turn
             ','.join(str(ids[v]) for v in observed), str(lo), str(hi), str(min_len or len(observed))]
     if pool and turns:
         args += [','.join(str(int(t)) for t in pool), ','.join(str(int(t)) for t in turns)]
+    if skip and any(skip):
+        if not (pool and turns):
+            args += ['-', '-']
+        args += [','.join('1' if x else '0' for x in skip)]
     env = None
     if threads:
         env = dict(os.environ, OMP_NUM_THREADS=str(int(threads)))
@@ -141,10 +176,11 @@ def run_kernel(k, pre, observed, lo=0, hi=1 << 32, min_len=None, pool=None, turn
 def verify(loadout, seed, observed, turn_types=None):
     """Stage 2: the engine's own opening under ``seed`` puts ``observed`` on top
     (and, when given, shows ``turn_types`` -- all of them, the fixed last three too)."""
-    _pre, post, _k, session = capture_opening(loadout, seed)
+    got = opening(loadout, seed)
+    session = got['session']
     if turn_types and list(session.deck.turn_parameter_types[:len(turn_types)]) != [int(t) for t in turn_types]:
         return False
-    return post[:len(observed)] == list(observed)
+    return drawn(got)[:len(observed)] == list(observed)
 
 
 def plan(loadout, observed, turn_types=None):
@@ -155,8 +191,9 @@ def plan(loadout, observed, turn_types=None):
     missing = [o for o in observed if o not in ids]
     if missing:
         raise ValueError(f'observed cards not in the deck: {missing}')
+    mask = opening(loadout, 1)['mask']
     out = {'k': k, 'pre': [ids[v] for v in pre], 'obs': [ids[v] for v in observed], 'deck_in_shuffle': len(pre),
-           'pool': None, 'turns': None}
+           'pool': None, 'turns': None, 'skip': [int(x) for x in mask] if any(mask) else None}
     if turn_types:
         _pre, _post, _k, session = capture_opening(loadout, 1)
         pool, mutable = turn_pool(session)
@@ -172,6 +209,10 @@ def scan(job, threads=1):
             str(job['lo']), str(job['hi']), str(len(job['obs']))]
     if job.get('pool') and job.get('turns'):
         args += [','.join(map(str, job['pool'])), ','.join(map(str, job['turns']))]
+    if job.get('skip'):
+        if not (job.get('pool') and job.get('turns')):
+            args += ['-', '-']
+        args += [','.join(map(str, job['skip']))]
     env = dict(os.environ, OMP_NUM_THREADS=str(int(threads)))
     out = subprocess.run(args, check=True, capture_output=True, text=True, env=env, **NO_WINDOW).stdout
     return [int(line.split()[0]) for line in out.splitlines() if line and not line.startswith('#')]
@@ -223,6 +264,43 @@ def validate(dirs, window_bits=22, draws=9, full_seed=None, full_all=False):
     return report
 
 
+def validate_loadouts(paths, window_bits=22, draws=6, turns=True, full_all=False):
+    """the idol road's seed solve checked on recorded battles -- each tower loadout file (the workbench's
+    ``hif/loadout_Tower*_<seed>.json``, the seed the game's Tower/Start gave) with its seed hidden: the kernel gets
+    the first ``draws`` cards the engine's opening puts on top (what the player sees as the first hand and draws) and,
+    with ``turns``, the turn attributes shown at the start; it searches a window of 2**(window_bits+1) seeds around
+    the true one (all 2**32 with ``full_all``), and the true seed must be the one survivor the engine confirms."""
+    report = []
+    for path in paths:
+        loadout = json.loads(Path(path).read_text(encoding='utf-8'))
+        seed = int(loadout['seed'])
+        got = opening(loadout, seed)
+        pre, k, session = got['pre'], got['k'], got['session']
+        observed = drawn(got)[:draws]
+        hand = list((getattr(session, 'turn_start_reads', None) or {}).get(1, {}).get('hand') or ())
+        put = [pre[i][0] for i in got['order'] if got['mask'][i]][::-1]
+        model_ok = hand[:len(put)] == put and hand[len(put):] == [c[0] for c in drawn(got)][:len(hand) - len(put)]
+        pool = shown = None
+        if turns and session.deck.audition_parameter_values is not None:
+            pool, mutable = turn_pool(session)
+            shown = [int(t) for t in session.deck.turn_parameter_types[:mutable]]
+        lo, hi = (0, 1 << 32) if full_all else (max(0, seed - (1 << window_bits)), min(1 << 32, seed + (1 << window_bits)))
+        started = time.time()
+        hits, _summary = run_kernel(k, pre, observed, lo, hi, min_len=draws, pool=pool, turns=shown, skip=got['mask'])
+        full = [s for s, m in hits if m >= draws]
+        confirmed = [s for s in full if verify(loadout, s, observed, shown)]
+        row = {'file': Path(path).name, 'tower': loadout.get('tower_id'), 'layer': loadout.get('layer'),
+               'idol': loadout.get('idol_card_id'), 'seed': seed, 'k': k, 'n': len(pre), 'draws': draws,
+               'placed': sum(1 for x in got['mask'] if x), 'first_hand_drawn': max(0, len(hand) - len(put)),
+               'model_is_engine': model_ok,
+               'turns': len(shown or ()), 'window': [lo, hi], 'survivors': len(full), 'confirmed': confirmed,
+               'true_seed_found': seed in confirmed, 'others': len([s for s in confirmed if s != seed]),
+               'seconds': round(time.time() - started, 2)}
+        report.append(row)
+        print(json.dumps(row, ensure_ascii=False), flush=True)
+    return report
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -233,7 +311,17 @@ def main():
     v.add_argument('--window', type=int, default=22); v.add_argument('--draws', type=int, default=9)
     v.add_argument('--full', type=int, default=None)
     v.add_argument('--full-all', action='store_true', help='search all 2^32 seeds for every round')
+    t = sub.add_parser('validate-tower', help='recorded idol road battles (hif/loadout_Tower*_<seed>.json)')
+    t.add_argument('loadouts', nargs='+'); t.add_argument('--window', type=int, default=22)
+    t.add_argument('--draws', type=int, default=6); t.add_argument('--no-turns', action='store_true')
+    t.add_argument('--full-all', action='store_true', help='search all 2^32 seeds for every battle')
     a = ap.parse_args()
+    if a.cmd == 'validate-tower':
+        rep = validate_loadouts(a.loadouts, a.window, a.draws, not a.no_turns, a.full_all)
+        ok = sum(1 for r in rep if r['true_seed_found'] and not r['others'] and r['model_is_engine'])
+        print(f'# battles {len(rep)}  true seed the only one confirmed, opening as the core\'s {ok}  '
+              f'with another confirmed seed {sum(1 for r in rep if r["others"])}')
+        return
     if a.cmd == 'solve':
         loadout = json.loads(Path(a.loadout).read_text(encoding='utf-8'))
         observed = json.loads(Path(a.observed).read_text(encoding='utf-8'))

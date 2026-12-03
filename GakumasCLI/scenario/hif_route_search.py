@@ -30,7 +30,7 @@ from GakumasCLI.scenario.exam_session import Master, SCORE_OBJECTIVE_VERSION   #
 from GakumasCLI.scenario.hif import build_hif_loadout_session                  # noqa: E402
 from GakumasCLI.scenario import solver as SV                                   # noqa: E402
 from GakumasCLI.scenario.policy_search import policy_search, learn_prior, load_prior, save_prior   # noqa: E402
-from GakumasCLI.scenario.search_context import SearchContext, SearchSwitches                # noqa: E402
+from GakumasCLI.scenario.search_context import SearchContext, SearchSwitches, auto_levels   # noqa: E402
 
 SWITCHES = SearchSwitches.from_env()
 
@@ -386,7 +386,7 @@ def _search_paths(session, start_path, *, nrpa_seconds, tail_seconds, seed, prio
             run_seed = _run_seed(seed, k, chunked)
             t0 = time.perf_counter()
             root, prefix, local_prior, local_stabilization, details = session, (), prior, None, {}
-            shape_args = lr
+            shape_args = dict(lr, levels=auto_levels(transitions=transitions)) if chunked else lr
             if shapes is not None:
                 root, prefix, local_prior, local_stabilization, details = shapes.prepare(k, transitions, raw_path)
                 if switches.deep_nesting:
@@ -496,7 +496,8 @@ def _search_paths_rules(session, start_path, *, nrpa_seconds, tail_seconds, seed
             _run_step(steps, k, chunked, score, ok, deadline if deadline is not None else time.perf_counter() - t0,
                       stats, run_seed, improved,
                       {"objective": v, "native": bool(stats.get("native")),
-                       "native_fallback": stats.get("native_fallback")})
+                       "native_fallback": stats.get("native_fallback"),
+                       **({"without_prior": True} if stats.get("without_prior") else {})})
             if improved:
                 raw = (tuple(path), score, v, unmet)
         if chunked:

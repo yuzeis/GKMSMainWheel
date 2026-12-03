@@ -29,7 +29,7 @@ def test_import_roundtrip(master, loadouts):
         _first_turn_plays(a, 2)
         obs = export_observation(a)
         assert obs["schema"] == SCHEMA
-        b, _ = build_hif_loadout_session(master, lo, seed=11)  # another shuffle: another hand and deck order
+        b, _ = build_hif_loadout_session(master, lo, seed=11)
         import_observation(b, obs)
         assert export_observation(b) == obs, kind
         assert sorted(b.legal_actions()) == sorted(a.legal_actions()), kind
@@ -57,7 +57,7 @@ def test_import_mid_turn_statuses(master, loadouts):
     while not s.finished:
         s.step(("end",) if ("end",) in s.legal_actions() else sorted(s.legal_actions())[0])
         ends += 1
-    assert ends <= int(s.config.limit_turn) - 3 + 1  # the session plays on from turn 3
+    assert ends <= int(s.config.limit_turn) - 3 + 1
 
 
 def test_import_hand_from_deck_and_new_cards(master, loadouts):
@@ -65,7 +65,7 @@ def test_import_hand_from_deck_and_new_cards(master, loadouts):
     s, _ = build_hif_loadout_session(master, lo, seed=7)
     before = export_observation(s)
     pool = before["deck"] + before["hand"]
-    hand = pool[-3:]  # cards now in the deck move to the hand; the rest of the deck keeps its cards
+    hand = pool[-3:]
     import_observation(s, {"schema": SCHEMA, "hand": hand})
     after = export_observation(s)
     assert after["hand"] == hand

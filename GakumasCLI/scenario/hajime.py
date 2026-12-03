@@ -15,6 +15,8 @@ LESSON_STEP_TYPES = {1: (1, "NORMAL"), 2: (1, "SP"), 3: (1, "HARD"),
 PARAMETER_NAMES = {1: "Vocal", 2: "Dance", 3: "Visual"}
 PARAMETER_LABELS = {1: "Vo", 2: "Da", 3: "Vi"}
 LESSON_BUDGET_SECONDS = 20
+LEGEND_PRODUCE = "produce-006"
+LEGEND_BUDGET_SECONDS = {"mid": 90, "final": 120}
 
 
 def is_hajime(produce_id):
@@ -66,6 +68,8 @@ def round_budget(document):
     if str(document.get("round") or "") == "lesson":
         return LESSON_BUDGET_SECONDS, document.get("score_cap")
     final = bool(document.get("final_audition")) or str(document.get("round", "")).lower() in ("final", "r2")
+    if str(document.get("produce_id") or "") == LEGEND_PRODUCE:
+        return LEGEND_BUDGET_SECONDS["final" if final else "mid"], document.get("score_cap")
     return (60 if final else 30), document.get("score_cap")
 
 

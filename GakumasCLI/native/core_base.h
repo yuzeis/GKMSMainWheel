@@ -186,6 +186,8 @@ struct Core {
     int32_t running_tes;
     int32_t trigger_commands_enabled;
     int32_t support_rolls_off;
+    int32_t move_defer;
+    int32_t move_draining;
     int32_t live_hand_valid; int32_t n_live_hand; CardNo live_hand[16];
     Snap play_start, consume;
     int32_t consume_valid;
@@ -209,7 +211,16 @@ struct Core {
     int32_t forecast_serial;
     int32_t tes_serial[GKMS_MAX_TES];
     int32_t timer_serial[GKMS_MAX_SMALL][GKMS_MAX_TIMER_IDS];
+    int8_t tes_has_card[GKMS_MAX_TES];
+    int8_t timer_has_card[GKMS_MAX_SMALL][GKMS_MAX_TIMER_IDS];
+    int8_t firing_timer_has_card;
 };
+
+GK_FN int8_t forecast_trigger_card(const Core *c) {
+    if (c->running_tes >= 0) return c->tes_has_card[c->running_tes];
+    if (c->g.st.playing_card >= 0) return 1;
+    return c->firing_timer_has_card;
+}
 
 // the source of what runs now (the trace's kind and source; the split's sources, api 6)
 GK_BIND void bind_source(Core *c, int32_t *kind, int32_t *source) {

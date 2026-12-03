@@ -330,6 +330,18 @@ GK_HEAVY void apply_card_move(Core *c, const Eff *e) {
     if (e->move_pos == 1 && zlen(c, Z_HAND) >= c->g.d_hand_limit) {
         ExamStateP *S = ST(c);
         if (e->pick_range_type == 1 && S->select_index_queue.n) select_queue_pop(&S->select_index_queue);
+        const SearchRow *sr = e->pick_range_type == 3 ? search_row(c, e->search) : 0;
+        if (sr && sr->order_type != 3) {
+            SRow sel[MAX_ROWS];
+            int n = get_search_card_list(c, e, S->playing_card, sel);
+            if (c->unsup) return;
+            for (int i = 0; i < n; i++) {
+                if (sel[i].zone != Z_HAND) continue;
+                int at = zfind(c, Z_HAND, sel[i].slot);
+                if (at < 0) continue;
+                zappend(c, Z_HAND, zpop(c, Z_HAND, at));
+            }
+        }
         return;
     }
     int playing = ST(c)->playing_card;

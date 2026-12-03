@@ -8,7 +8,7 @@ from __future__ import annotations
 import ctypes as C
 
 
-MIN_EXAM_RULES = 69
+MIN_EXAM_RULES = 77
 
 
 # cards a round holding which stays on the Python core: none.

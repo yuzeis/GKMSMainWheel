@@ -44,6 +44,9 @@ def _bind(nat):
     lib.gk_tail_exact.argtypes = [C.c_void_p, C.POINTER(TailParams), C.POINTER(TailResult)]
     assert lib.gk_tail_result_size() == C.sizeof(TailResult), "TailResult layout"
     assert lib.gk_tail_params_size() == C.sizeof(TailParams), "TailParams layout"
+    if hasattr(lib, "gk_host_now"):
+        lib.gk_host_now.argtypes = []
+        lib.gk_host_now.restype = C.c_double
     if hasattr(lib, "gk_tail_exact_controlled"):
         from GakumasCLI.native.native_search import RuleTable
         lib.gk_tail_stop_new.argtypes = []
@@ -156,8 +159,10 @@ def stop(control):
 
 
 def _host_now(nat):
-    """The native side compares against std::chrono::steady_clock; Python's
-    time.monotonic() is the same clock on Windows and Linux (CLOCK_MONOTONIC)."""
+    """'Now' on the clock the native deadline is compared with (std::chrono::steady_clock), read from the core."""
+    lib = _bind(nat).lib
+    if hasattr(lib, "gk_host_now"):
+        return float(lib.gk_host_now())
     return time.monotonic()
 
 

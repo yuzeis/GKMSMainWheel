@@ -6,7 +6,7 @@
 #include <stdint.h>
 #endif
 
-#define GKMS_LAYOUT_VERSION 20
+#define GKMS_LAYOUT_VERSION 22
 #define GKMS_MAGIC 0x534D4B47u
 #define GKMS_NONE_I64 INT64_MIN
 #define GKMS_MAX_CARDS 64
@@ -358,8 +358,9 @@ typedef struct ExamStateP {
     int64_t fusion_delta[4];
     int64_t meta_stage;
     int64_t meta_before_turns;
+    int64_t parameter_buff_multiple_fresh_turn;
 } ExamStateP;
-/* sizeof 135552 */
+/* sizeof 135560 */
 
 typedef struct GkmsState {
     uint32_t magic;
@@ -393,6 +394,7 @@ typedef struct GkmsState {
     int16_t d_pending_move_slot[8];
     int32_t d_pending_move_n[8];
     int32_t d_pending_move_eff[8][4];
+    uint64_t d_move_fired;
     int64_t p_stamina;
     int64_t p_max_stamina;
     int32_t n_cards;
@@ -401,7 +403,7 @@ typedef struct GkmsState {
     int16_t zone[7][64];
     ExamStateP st;
 } GkmsState;
-/* sizeof 281776 */
+/* sizeof 281792 */
 
-#define GKMS_STATE_SIZE 281776
-/* offsets: magic=0, version=4, round_seed=8, s_turn=16, s_finished=24, s_cleared=25, n_drinks=28, drinks=32, rng=64, d_initialized=68, d_current_turn=72, d_current_parameter_type=80, d_has_turn_parameter_types=88, d_n_turn_parameter_types=92, d_turn_parameter_types=96, d_n_turn_used_support_ids=352, d_turn_used_support_ids=356, d_get_card_upgrade_count=392, d_generated_card_count=400, d_is_hand_hold=408, d_hold_limit=416, d_hand_limit=424, d_turn_start_distribute=432, d_has_grow_registry=440, d_n_grow_registry=444, d_grow_registry=448, d_has_pending_move=66752, d_n_pending_move=66756, d_pending_move_slot=66760, d_pending_move_n=66776, d_pending_move_eff=66808, p_stamina=66936, p_max_stamina=66944, n_cards=66952, cards=66960, zone_n=145296, zone=145324, st=146224 */
+#define GKMS_STATE_SIZE 281792
+/* offsets: magic=0, version=4, round_seed=8, s_turn=16, s_finished=24, s_cleared=25, n_drinks=28, drinks=32, rng=64, d_initialized=68, d_current_turn=72, d_current_parameter_type=80, d_has_turn_parameter_types=88, d_n_turn_parameter_types=92, d_turn_parameter_types=96, d_n_turn_used_support_ids=352, d_turn_used_support_ids=356, d_get_card_upgrade_count=392, d_generated_card_count=400, d_is_hand_hold=408, d_hold_limit=416, d_hand_limit=424, d_turn_start_distribute=432, d_has_grow_registry=440, d_n_grow_registry=444, d_grow_registry=448, d_has_pending_move=66752, d_n_pending_move=66756, d_pending_move_slot=66760, d_pending_move_n=66776, d_pending_move_eff=66808, d_move_fired=66936, p_stamina=66944, p_max_stamina=66952, n_cards=66960, cards=66968, zone_n=145304, zone=145332, st=146232 */

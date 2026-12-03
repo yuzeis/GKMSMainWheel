@@ -6,16 +6,7 @@
     python -B GakumasCLI/gkms.py search-ab --arm L2:levels=2 --arm L3:levels=3 --deadline 0.5 --workers 8
     python -B GakumasCLI/gkms.py search-ab ... --loadouts EXAMS.jsonl --out GAMES.jsonl
     python -B GakumasCLI/gkms.py search-ab --summary GAMES.jsonl [--ref L2]
-
-Every exam is built once per arm from the same loadout and exam seed (produce_value's H.I.F session builder) and searched
-with the arm's settings; the score is the replayed route's.  Exams: by default produce/coverage_baselines.json (one
-loadout per archetype) x --seeds exam seeds each; or --loadouts, a JSONL of {"group", "key", "seed", "loadout"}.
-An arm is NAME:key=value,... with NativeSearch.policy_search keywords (levels, iterations, stabilization,
-repetition_limit, persist_policy, variant, seed); the budget (--transitions or --deadline) is the same for every arm.
-
-The summary compares every arm with the reference arm (--ref, default the first) game by game: wins / losses / ties,
-the two-sided sign test p over the games that differ, and the median score ratio with a bootstrap 95% interval,
-per group and over all games.  OUT keeps one line per exam, so an interrupted run resumes.
+    python -B GakumasCLI/gkms.py search-ab --summary A.jsonl@500k B.jsonl@650k --ref L2@650k
 """
 from __future__ import annotations
 
@@ -37,7 +28,7 @@ _W = {}
 
 
 def parse_arm(text):
-    """NAME:key=value,... -> (name, keywords)."""
+    """NAME:key=value,..."""
     name, _, spec = text.partition(":")
     if not name:
         raise ValueError(f"arm {text!r}: NAME:key=value,...")
@@ -80,7 +71,7 @@ def _init(lib):
 
 def _play(job):
     group, key, seed, loadout, arms, budget = job
-    scores, used, failed = {}, {}, {}
+    scores, used, seconds, failed = {}, {}, {}, {}
     for name, kw in arms:
         kw = dict(kw)
         search_seed = kw.pop("seed", 182)
@@ -91,9 +82,11 @@ def _play(job):
                 raise RuntimeError(f"status {st['status']}")
             scores[name] = int(_W["sv"].replay_session(s, path).state.score)
             used[name] = int(st.get("expansions") or 0)
-        except Exception as exc:  # noqa: BLE001 -- a state the native layout does not take; reported, not scored
+            seconds[name] = round(float(st.get("elapsed_seconds") or 0.0), 4)
+        except Exception as exc:  # noqa: BLE001
             failed[name] = str(exc)[:200]
-    return {"group": group, "key": key, "seed": seed, "scores": scores, "transitions": used, "failed": failed}
+    return {"group": group, "key": key, "seed": seed, "scores": scores, "transitions": used, "seconds": seconds,
+            "failed": failed}
 
 
 def sign_p(wins, losses):
@@ -109,6 +102,23 @@ def _median_ci(xs, n=2000, seed=0):
     rng = random.Random(seed)
     meds = sorted(statistics.median(rng.choices(xs, k=len(xs))) for _ in range(n))
     return statistics.median(xs), meds[int(0.025 * n)], meds[int(0.975 * n) - 1]
+
+
+def joined(specs):
+    """The rows of one or more OUT files; FILE@TAG renames that file's arms to ARM@TAG, rows meet by exam key."""
+    rows = {}
+    for spec in specs:
+        path, tag = (spec.rsplit("@", 1) + [None])[:2] if "@" in spec else (spec, None)
+        for line in open(path, encoding="utf-8"):
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            ren = (lambda arm: f"{arm}@{tag}") if tag else (lambda arm: arm)
+            row = rows.setdefault(r["key"], {"group": r["group"], "key": r["key"], "seed": r["seed"],
+                                             "scores": {}, "transitions": {}, "seconds": {}, "failed": {}})
+            for part in ("scores", "transitions", "seconds", "failed"):
+                row[part].update({ren(arm): v for arm, v in (r.get(part) or {}).items()})
+    return list(rows.values())
 
 
 def summarize(rows, ref=None, out=sys.stdout):
@@ -133,6 +143,10 @@ def summarize(rows, ref=None, out=sys.stdout):
             med, c1, c2 = _median_ci([a / max(1, b) for a, b in pairs])
             print(f"{arm:<14}{group:<22}{len(pairs):>5}{w:>6}{lo:>6}{len(pairs) - w - lo:>6}{sign_p(w, lo):>10.3g}"
                   f"   {med:.3f} ({c1:.3f}-{c2:.3f})", file=out)
+    for arm in arms:
+        secs = [r["seconds"][arm] for r in rows if arm in r.get("seconds", {})]
+        if secs:
+            print(f"{arm:<14}median search {statistics.median(secs):.3f} s over {len(secs)} games", file=out)
     failed = {}
     for r in rows:
         for arm in r.get("failed", {}):
@@ -152,11 +166,11 @@ def main(argv=None):
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--lib")
     ap.add_argument("--out")
-    ap.add_argument("--summary", help="summarize an existing OUT and exit")
+    ap.add_argument("--summary", nargs="+", help="summarize existing OUT files (FILE or FILE@TAG) and exit")
     ap.add_argument("--ref")
     a = ap.parse_args(argv)
     if a.summary:
-        summarize([json.loads(x) for x in open(a.summary, encoding="utf-8") if x.strip()], a.ref)
+        summarize(joined(a.summary), a.ref)
         return 0
     if len(a.arm) < 2:
         ap.error("at least two --arm")
@@ -166,7 +180,7 @@ def main(argv=None):
     budget = {"transitions": a.transitions} if a.transitions is not None else {"deadline": a.deadline}
     exams = file_exams(a.loadouts) if a.loadouts else baseline_exams(a.seeds)
     from GakumasCLI import paths
-    lib = a.lib or os.environ.get("GKMSCLIGPU_LIB") or str(paths.NATIVE_LIB)
+    lib = a.lib or os.environ.get("GKMS_NATIVE_LIB") or str(paths.NATIVE_LIB)
     rows, done = [], set()
     if a.out and os.path.exists(a.out):
         rows = [json.loads(x) for x in open(a.out, encoding="utf-8") if x.strip()]
